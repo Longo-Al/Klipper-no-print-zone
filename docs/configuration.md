@@ -996,9 +996,9 @@ updates. The service restart always works.
 
 **The toolhead cannot leave a rails zone with the zones closed.** The way
 out along a rail is always allowed, but the move may then enter **another**
-zone that is closed. On the Voron example, climbing out of the cutter zone
-along X 10.5 enters the purge strip above Y 22. Stop on the face (Y 22), then
-move sideways, or open the other zone too.
+zone that is closed. Example: a reserved strip lies right behind a cutter
+zone, and the rail climbs out of the cutter zone into that strip. Stop on the
+face between the two zones, then move sideways, or open the other zone too.
 
 **A zone blocks G28.** Look at the path of `G28`. With `safe_z_home`, the
 toolhead travels from the homing corner to `home_xy_position` in a straight
