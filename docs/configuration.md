@@ -81,6 +81,9 @@ For each obstacle, ask yourself: may the toolhead **ever** go there?
   of the frame, cables).
 - **Only from my macros**: a `reserved` zone (purge bucket, brush, the strip
   where purge lines are printed).
+- **Yes, but nothing may be printed there**: a `park` zone. Examples are
+  the homing corner, a parking spot, the strip of bed the toolhead covers
+  while it works over a bucket behind it.
 - **Only in one precise way**: a `rails` zone. Examples are a dock, or a
   filament cutter lever pushed against the frame, where a move from the
   wrong side breaks something.
@@ -233,6 +236,9 @@ that whole axis.
   purge bucket in the homing corner. Set `unknown_z: full_height` in
   `[no_print_zone]` to count them as full height instead. `rails` zones
   always count as full height.
+- `park` zones count only with X, Y and Z homed: they are about printed
+  material, and nothing is printed before homing. A sensorless homing macro
+  that backs X off the end stop while Y is still unknown is not affected.
 - A move that starts inside a zone may leave it (see the table below), but
   only if the toolhead is **certainly** inside. With an axis unknown it may
   not be.
@@ -245,20 +251,53 @@ zones must open both (`NPZ_OPEN ZONE=cutter,purge`).
 
 ## Choosing the zone type
 
-| | `keepout` | `reserved` | `rails` |
-|---|---|---|---|
-| typical use | bed clips, sensors, frame parts | purge bucket, brush, purge strip | dock, cutter lever, wiper arm |
-| entering, zone closed | refused | refused | refused |
-| print move, zone closed | goes around it | goes around it | goes around it |
-| entering, zone open | (cannot be opened) | allowed | only inward along a rail |
-| moving inside | allowed when the move started certainly inside | allowed if open, or if started certainly inside | only along a rail |
-| leaving | allowed (started inside) | allowed (started inside) | only outward along a rail, always allowed |
-| Z alone, inside | as any move | as any move | `z_moves` policy |
-| `speed`/`accel` default | none | none | 10 mm/s, 500 mm/s² |
-| `lock_homing` default | False | False | True |
-| can be height-limited | yes, fly over it | yes, fly over it | yes, but always full height until Z is homed |
+| | `keepout` | `reserved` | `park` | `rails` |
+|---|---|---|---|---|
+| typical use | bed clips, sensors, frame parts | purge bucket, brush, purge strip | homing corner, parking spot, toolhead footprint over a bucket | dock, cutter lever, wiper arm |
+| entering, zone closed | refused | refused | free, except for the moves of a running print | refused |
+| print move, zone closed | goes around it | goes around it | goes around it | goes around it |
+| entering, zone open | (cannot be opened) | allowed | allowed | only inward along a rail |
+| moving inside | allowed when the move started certainly inside | allowed if open, or if started certainly inside | as `reserved` in a running print, free otherwise | only along a rail |
+| leaving | allowed (started inside) | allowed (started inside) | allowed | only outward along a rail, always allowed |
+| Z alone, inside | as any move | as any move | as any move | `z_moves` policy |
+| `speed`/`accel` default | none | none | none | 10 mm/s, 500 mm/s² |
+| `lock_homing` default | False | False | not available | True |
+| can be height-limited | yes, fly over it | yes, fly over it | yes | yes, but always full height until Z is homed |
+
+### `park`: closed only while the print prints
+
+A `park` zone protects the **print**, not the machine: the toolhead may be
+there, plastic may not. It is closed only when all of these hold:
+
+- a print is running from the virtual SD card and is not paused;
+- outside `NPZ_PREP ENABLE=1` ... `ENABLE=0`;
+- X, Y and Z are homed.
+
+Then print moves go around it, as for the other zones (with
+`print_moves: stop` they stop the print). In every other moment the zone
+does not exist:
+
+- `G28` and the moves of a homing macro, also with the other axes unknown;
+- jogs and macros outside a print;
+- the parking of `PAUSE` and of a filament change (the web interface macros
+  pause first and move afterwards), and the way back of `RESUME`;
+- everything `START_PRINT` and `PRINT_END` do between `NPZ_PREP ENABLE=1`
+  and `NPZ_PREP ENABLE=0`. No `NPZ_OPEN` is needed.
+
+A move that starts inside may always leave, so a print that begins with the
+toolhead parked in the zone simply walks out of it.
+
+Mind the moves made **while the print is running** and outside `NPZ_PREP`:
+the parking of `CANCEL_PRINT` and of a `PRINT_END` without `NPZ_PREP` are
+print moves like the others, and stop at the edge of the zone.
+
+Use `reserved` instead when the toolhead itself could hit something there.
 
 Guidelines:
+
+- **The corner where the toolhead homes or parks**, or the part of the bed
+  it covers while it purges and wipes on a bucket behind the bed: `park`,
+  full height.
 
 - **Purge bucket or brush** that the nozzle can clear: `reserved` with
   `z_max`. The toolhead flies over it freely and dips into it only from your
@@ -331,7 +370,7 @@ status variables. Write it in lower case: macros find the zone as
 
 ### `type` (required)
 
-`keepout`, `reserved` or `rails`. See
+`keepout`, `reserved`, `park` or `rails`. See
 [Choosing the zone type](#choosing-the-zone-type).
 
 ### `x_min`, `x_max`, `y_min`, `y_max`, `z_min`, `z_max`
@@ -547,9 +586,9 @@ toolhead can move vertically while it is in the zone:
 
 | command | what it does |
 |---|---|
-| `NPZ_OPEN ZONE=a[,b...]` | opens reserved/rails zones. Refused for keepout zones, with X/Y not homed, and during a print (except between `NPZ_PREP ENABLE=1` and `ENABLE=0`). |
+| `NPZ_OPEN ZONE=a[,b...]` | opens reserved/rails zones (a park zone never needs it). Refused for keepout zones, with X/Y not homed, and during a print (except between `NPZ_PREP ENABLE=1` and `ENABLE=0`). |
 | `NPZ_CLOSE [ZONE=a,b]` | closes the named zones, or all of them. Waits for the queued moves to finish, then releases every zone the toolhead has verifiably left. |
-| `NPZ_PREP ENABLE=1` | start of the print preparation (in `START_PRINT`): `NPZ_OPEN` works even though a print is running. |
+| `NPZ_PREP ENABLE=1` | start of the print preparation (in `START_PRINT`): `NPZ_OPEN` works even though a print is running, and park zones are free. |
 | `NPZ_PREP ENABLE=0` | end of the preparation: closes all zones; from now on `NPZ_OPEN` is refused until the print ends. |
 | `NPZ_STATUS [ZONE=a,b]` | prints zones, bounds, rails, open/occupied state, toolhead position, runout sensors. |
 | `NPZ_CLEAR [ZONE=a,b] [CONFIRM=1]` | releases zones that hold the toolhead, after it has left them. With X/Y not homed, `CONFIRM=1` is required: you confirm that you moved it out by hand. |
@@ -585,8 +624,9 @@ the module bends it around the zone and the print goes on.
 - outside `NPZ_PREP ENABLE=1` ... `ENABLE=0`;
 - X, Y and Z are homed.
 
-Zones that count: `keepout` zones always, `reserved` and `rails` zones while
-they are closed. An open zone is left alone: your macro is working in it.
+Zones that count: `keepout` and `park` zones always, `reserved` and `rails`
+zones while they are closed. An open zone is left alone: your macro is
+working in it.
 
 **How.**
 
@@ -813,7 +853,7 @@ the web interface:
 
 | field | type | |
 |---|---|---|
-| `type` | text | keepout / reserved / rails |
+| `type` | text | keepout / reserved / park / rails |
 | `min`, `max` | list of 3 | bounds X, Y, Z; `null`/`None` = unbounded |
 | `speed`, `accel` | number or none | |
 | `lock_homing` | bool | |
@@ -857,6 +897,20 @@ y_min: 22
 y_max: 340
 ```
 
+### The homing corner over a bucket behind the bed
+
+The nozzle wipes on a brush behind the bed, in the corner where X and Y
+home. While it does, the toolhead body covers a strip of the bed: nothing
+may be printed there, but homing, the filament change and the wipe macro
+must reach it.
+
+```ini
+[no_print_zone corner]
+type: park
+x_min: 240          # up to the right end of travel
+y_min: 328          # up to the back end of travel
+```
+
 ### A filament cutter lever pressed against the frame (JabberWocky)
 
 The complete, commented configuration of a real machine, with the cut and
@@ -890,7 +944,8 @@ Klipper refuses to start and shows the message in the web interface.
 |---|---|
 | `Section 'no_print_zone ...' is not a valid config section` / `Unable to load module 'no_print_zone'` | the module is not linked into Klipper: run the installer again |
 | `section must be named [no_print_zone NAME]` | the name has characters other than letters, digits, `_` |
-| `Choice '...' for option 'type' ... is not a valid choice` | `type` must be keepout, reserved or rails |
+| `Choice '...' for option 'type' ... is not a valid choice` | `type` must be keepout, reserved, park or rails |
+| `lock_homing is not valid with type: park` | a park zone never holds the toolhead: remove the option, or use `reserved` |
 | `Option 'type' in section ... must be specified` | `type` is missing |
 | `at least one bound (x_min ... z_max) is needed` | the zone has no bound at all |
 | `x_min must be below x_max` (or y, z) | swapped or equal bounds |
@@ -918,6 +973,7 @@ rerouted (see [Print moves](#print-moves-going-around-the-zones)), or with
 | `cannot keep the print move ... out of zone(s) X` | during a print, a move into a zone that has no way around within the travel area | move the object, or change the zone |
 | `enters keepout zone 'X'` | the move touches a keepout zone | it is never allowed: go around it or above it |
 | `enters reserved zone 'X', which is closed` | entering a reserved zone without `NPZ_OPEN` | open it in your macro; a slicer object there needs `bed_exclude_area` |
+| `enters park zone 'X', which is closed while the print is running` | a move of a running print into a park zone, with `print_moves: stop` or where nothing is rerouted | park and wipe between `NPZ_PREP ENABLE=1` and `ENABLE=0`, or after `PAUSE` |
 | `follows rail '...' into zone 'X', which is closed` | an inward rail move without `NPZ_OPEN` | `NPZ_OPEN ZONE=X` first |
 | `refused in rails zone 'X': only moves along the rails` | inside or into a rails zone, not along a rail | the message lists the rails and the way out |
 | `... The move also changes Z` | a rail move with a Z change | keep Z constant; with a bed mesh over the zone, set `z_tolerance` |
@@ -948,6 +1004,11 @@ move sideways, or open the other zone too.
 toolhead travels from the homing corner to `home_xy_position` in a straight
 line. A keepout/reserved zone **without** a Z bound on that line refuses the
 move. Give the zone a `z_max`, or move `home_xy_position`.
+
+A sensorless homing macro adds a second case: after homing X it moves X away
+from the end stop while Y is still unknown, so every zone that reaches that
+X counts, at any Y. If the zone only has to keep the print out of the homing
+corner, make it `type: park`.
 
 **Margins.** The module checks the position Klipper believes. Belts, missed
 steps and sensorless homing make the real one differ by a fraction of a mm,

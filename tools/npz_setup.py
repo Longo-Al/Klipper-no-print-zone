@@ -676,7 +676,9 @@ class Wizard:
             ('reserved', 'reserved: entered only by your macros, between'
                          ' NPZ_OPEN and NPZ_CLOSE (purge, brush, bucket)'),
             ('rails', 'rails:    entered only along fixed straight paths'
-                      ' (docks, a cutter lever pushed on the frame)')], 1)
+                      ' (docks, a cutter lever pushed on the frame)'),
+            ('park', 'park:     nothing is printed there, everything else is'
+                     ' free (homing corner, parking spot, bucket)')], 1)
         while True:
             try:
                 lo, hi = self.bounds(kind)
@@ -699,7 +701,7 @@ class Wizard:
                     speed = ui.number('Maximum speed inside the zone (mm/s,'
                                       ' Enter = no limit)', None,
                                       allow_empty=True, minval=1.)
-                if kind != 'keepout':
+                if kind in ('reserved', 'rails'):
                     sensors = (self.mr.runout_sensors() if self.mr else [])
                     if sensors:
                         ui.say('Filament runout sensors: %s. A PAUSE triggered'
@@ -740,6 +742,10 @@ class Wizard:
         elif kind == 'rails':
             ui.say('Moves inward along the rails need NPZ_OPEN ZONE=%s;'
                    ' moving back out is always allowed.' % (name,))
+        elif kind == 'park':
+            ui.say('Print moves go around it. Homing, jogs and the parking of'
+                   ' PAUSE are free; START_PRINT and PRINT_END reach it'
+                   ' between NPZ_PREP ENABLE=1 and NPZ_PREP ENABLE=0.')
         self.apply(name)
 
     def _check_travel(self, zone):

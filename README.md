@@ -1,6 +1,6 @@
 # klipper-no-print-zone
 
-Keep-out zones, reserved zones and guided paths ("rails") for
+Keep-out zones, reserved zones, park zones and guided paths ("rails") for
 [Klipper](https://www.klipper3d.org/), enforced on **every** toolhead move.
 
 Purge buckets, brushes, bed clips, docks, a filament cutter lever pressed
@@ -26,10 +26,13 @@ zones for you.
 
 - **Any number of zones**, each a box aligned to the axes, in X, Y and **Z**.
   Bounds you leave out are unbounded.
-- Three types:
+- Four types:
   - `keepout`: never entered;
   - `reserved`: entered only between `NPZ_OPEN` and `NPZ_CLOSE` (purge lines,
     nozzle wipe);
+  - `park`: nothing is printed there, everything else is free. Print moves
+    go around it; homing, jogs and the parking of `PAUSE` go in (homing
+    corner, parking spot, the area the toolhead covers over a bucket);
   - `rails`: the toolhead may only travel along declared straight paths. Use
     it for docks, cutter levers, anything reached in one precise way.
 - **Z**: a zone limited in height can be flown over but not entered from above.
@@ -203,7 +206,9 @@ The rules in short:
 - `keepout` is never entered. `reserved` is entered between
   `NPZ_OPEN ZONE=name` and `NPZ_CLOSE`. `rails` is entered only along its
   rails: inward needs `NPZ_OPEN`, outward is always allowed.
-- A move that starts inside a keepout/reserved zone may leave it.
+- `park` is closed only for the moves of a running print. Outside a print,
+  in a paused print and inside `NPZ_PREP` it does not exist.
+- A move that starts inside a keepout/reserved/park zone may leave it.
 - During a print, moves into closed zones go around them
   (`print_moves: reroute`, the default); `print_moves: stop` stops the print
   instead.

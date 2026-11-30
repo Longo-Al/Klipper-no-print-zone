@@ -1,5 +1,5 @@
-# no_print_zone: keep-out zones, reserved zones and guided paths ("rails")
-# enforced by Klipper on every toolhead move.
+# no_print_zone: keep-out zones, reserved zones, park zones and guided paths
+# ("rails") enforced by Klipper on every toolhead move.
 #
 # Copyright (C) 2026  no_print_zone contributors
 #
@@ -28,6 +28,9 @@
 #   type: keepout   never entered. A move that starts inside may leave.
 #   type: reserved  entered only after NPZ_OPEN ZONE=<name>. A move that
 #                   starts inside may leave.
+#   type: park      closed only for the moves of a running print, which go
+#                   around it (nothing is printed there). Everything else
+#                   is free: homing, jogs, the parking of PAUSE, NPZ_PREP.
 #   type: rails     the toolhead may only travel along the declared rails.
 #                   A rail is a straight path along X or Y, written as
 #                   "X10.5 Y27:0" (at X 10.5, from Y 27 to Y 0). Moving
@@ -37,7 +40,8 @@
 #                   on a rail. Pure Z moves inside follow "z_moves".
 #
 # An axis not homed counts as covered by every zone. Exception: keepout and
-# reserved zones limited in Z are ignored while Z is not homed (unknown_z).
+# reserved zones limited in Z are ignored while Z is not homed (unknown_z),
+# and park zones count only with X, Y and Z homed.
 #
 # Homing (all axes) is refused while a zone with lock_homing is marked as
 # holding the toolhead, or while the known position is inside such a zone.
@@ -53,7 +57,7 @@ EPS = 1e-6
 INF = float('inf')
 AXES = 'xyz'
 ACTIVE_PRINT_STATES = ('printing', 'paused')
-ZONE_TYPES = ('keepout', 'reserved', 'rails')
+ZONE_TYPES = ('keepout', 'reserved', 'park', 'rails')
 Z_MOVE_POLICIES = ('deny', 'idle', 'allow')
 ZONE_NAME_RE = re.compile(r'^[a-z0-9_]+$')
 PRINT_MOVE_MODES = ('reroute', 'stop')
@@ -209,6 +213,9 @@ class Zone:
             raise ValueError("rails are only valid with type: rails")
         if z_moves not in Z_MOVE_POLICIES:
             raise ValueError("unknown z_moves '%s'" % (z_moves,))
+        if kind == 'park' and lock_homing:
+            raise ValueError("lock_homing is not valid with type: park (the"
+                             " toolhead homes and parks there freely)")
         self.speed = speed
         self.accel = accel
         self.lock_homing = lock_homing
@@ -287,16 +294,22 @@ class Zone:
 class Context:
     """What the rules need to know about the printer for one move."""
     def __init__(self, known=(True, True, True), open_zones=(),
-                 occupied=(), print_active=False):
+                 occupied=(), print_active=False, printing=False):
         self.known = tuple(known)
         self.open = set(open_zones)
         self.occupied = set(occupied)
-        self._print_active = print_active
+        self._print_active = print_active   # a print is running or paused
+        self._printing = printing           # ... running, outside NPZ_PREP
 
     def print_active(self):
         if callable(self._print_active):
             return self._print_active()
         return self._print_active
+
+    def printing(self):
+        if callable(self._printing):
+            return self._printing()
+        return self._printing
 
 
 class Verdict:
@@ -365,7 +378,15 @@ class Engine:
             return None
         verdict = None
         skip_z_bounded = not known[2] and self.unknown_z == 'ignore'
+        park_on = None
         for zone in self.zones:
+            if zone.kind == 'park':
+                # only the moves of a running print, position fully known
+                if park_on is None:
+                    park_on = (known[0] and known[1] and known[2]
+                               and ctx.printing())
+                if not park_on:
+                    continue
             # rails zones always count, a dock is never "probably below"
             if skip_z_bounded and zone.z_bounded and zone.kind != 'rails':
                 continue
@@ -398,6 +419,14 @@ class Engine:
                 "move %s enters reserved zone '%s' (%s), which is closed:"
                 " NPZ_OPEN ZONE=%s first" % (move, zone.name,
                                              zone.describe(), zone.name))
+        if zone.kind == 'park':
+            if is_open:
+                return "inside open zone"
+            if start_in:
+                return "leaving park zone"
+            raise ZoneViolation(
+                "move %s enters park zone '%s' (%s), which is closed while"
+                " the print is running" % (move, zone.name, zone.describe()))
         # rails
         if not xy_known:
             raise ZoneViolation(
@@ -1178,10 +1207,14 @@ class NoPrintZone:
         gcode_move.reset_last_position()
 
     def _reroute_active(self):
-        if self.prep:
-            return False
         known = self._known()
         if not (known[0] and known[1] and known[2]):
+            return False
+        return self._printing()
+
+    def _printing(self):
+        # a print is running: not paused, and outside NPZ_PREP
+        if self.prep:
             return False
         if self._print_state() != 'printing':
             return False
@@ -1300,7 +1333,8 @@ class NoPrintZone:
         if (known[0] and known[1] and known[2]
                 and self.engine._far(move.start_pos, move.end_pos)):
             return                          # fast path: far from all zones
-        ctx = Context(known, self.open, self.occupied, self._print_active)
+        ctx = Context(known, self.open, self.occupied, self._print_active,
+                      self._printing)
         try:
             verdict = self.engine.check(move.start_pos, move.end_pos, ctx)
         except ZoneViolation as e:
@@ -1475,6 +1509,8 @@ class NoPrintZone:
             line = "zone %s [%s] %s" % (z.name, z.kind, z.describe())
             if z.kind == 'rails':
                 line += " rails: %s, z_moves %s" % (z.rails_text(), z.z_moves)
+            if z.kind == 'park':
+                line += " closed only while the print is running"
             if z.speed is not None:
                 line += ", max %.1f mm/s" % (z.speed,)
             flags = []

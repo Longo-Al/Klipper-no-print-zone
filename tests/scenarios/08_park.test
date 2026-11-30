@@ -1,0 +1,107 @@
+### PK01_backoff_after_homing_x_with_y_unknown
+# a sensorless homing macro moves X away from the end stop while Y is still
+# unknown: a park zone in the homing corner does not count
+#! include: extra_park.cfg
+#! expect: ok
+#! log_not: zone 'bay'
+G28 X
+G91
+G1 X-10 F1200
+
+### PK02_same_backoff_refused_by_a_reserved_zone
+# the same corner as a full height reserved zone blocks that move
+#! include: extra_park.cfg
+#! set: no_print_zone bay | type | reserved
+#! expect: error: enters reserved zone 'bay'
+G28 X
+G91
+G1 X-10 F1200
+
+### PK03_free_outside_a_print
+#! include: extra_park.cfg
+#! expect: ok: inside bay
+#! log_has: closed only while the print is running
+G28
+G1 X290 Y290 F6000
+NPZ_STATUS
+G1 X150 Y150 F6000
+
+### PK04_print_goes_around
+#! include: extra_park.cfg
+#! expect: ok: rerouted
+#! log_has: print moves into zone 'bay' are rerouted
+#! sdfile: park_around.gcode
+G28
+G90
+M83
+G1 Z0.3 F600
+G1 X200 Y280 F6000
+G1 X290 Y280 E5 F3000
+G1 X150 Y150 F6000
+#! end
+SDCARD_PRINT_FILE FILENAME=park_around.gcode
+
+### PK05_stop_mode
+#! include: extra_park.cfg
+#! set: no_print_zone | print_moves | stop
+#! expect: error: enters park zone 'bay'
+#! sdfile: park_stop.gcode
+G28
+G1 Z0.3 F600
+G1 X200 Y280 F6000
+G1 X290 Y280 F6000
+#! end
+SDCARD_PRINT_FILE FILENAME=park_stop.gcode
+
+### PK06_pause_parks_inside
+# PAUSE from the print file, then the parking move of the same macro
+#! include: extra_park.cfg
+#! expect: ok: inside bay
+#! log_not: rerouted around
+#! sdfile: park_pause.gcode
+G28
+G1 Z0.3 F600
+G1 X200 Y200 F6000
+PAUSE_AND_PARK
+#! end
+SDCARD_PRINT_FILE FILENAME=park_pause.gcode
+
+### PK07_free_during_prep_then_leaves
+#! include: extra_park.cfg
+#! expect: ok: inside bay
+#! log_has: bay: leaving park zone
+#! log_not: rerouted around
+#! sdfile: park_prep.gcode
+G28
+NPZ_PREP ENABLE=1
+G1 X290 Y290 F6000
+NPZ_STATUS
+NPZ_PREP ENABLE=0
+G1 X150 Y150 F6000
+#! end
+SDCARD_PRINT_FILE FILENAME=park_prep.gcode
+
+### PK08_homing_x_in_a_print_from_inside
+# START_PRINT homing again with the toolhead parked in the zone, all axes
+# known: the backoff starts and ends inside
+#! include: extra_park.cfg
+#! expect: ok
+#! log_not: rerouted around
+#! sdfile: park_rehome.gcode
+G28
+NPZ_PREP ENABLE=1
+G1 X290 Y295 F6000
+NPZ_PREP ENABLE=0
+G28 X
+G91
+G1 X-10 F1200
+G90
+G1 X150 Y150 F6000
+#! end
+SDCARD_PRINT_FILE FILENAME=park_rehome.gcode
+
+### PK09_lock_homing_not_valid
+#! include: extra_park.cfg
+#! set: no_print_zone bay | lock_homing | True
+#! expect: error: lock_homing is not valid with type: park
+NPZ_STATUS

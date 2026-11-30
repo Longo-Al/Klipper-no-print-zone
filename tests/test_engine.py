@@ -111,6 +111,30 @@ class Rules(unittest.TestCase):
         v = self.check((5, 100, 0), (25, 100, 0))
         self.assertEqual(v.notes, ['purge: leaving reserved zone'])
 
+    def test_park(self):
+        bay = npz.Zone('bay', 'park', (240, 328, -INF), (INF, INF, INF))
+        eng = npz.Engine([bay], 0.01)
+        chk = lambda s, e, **c: eng.check(s, e, npz.Context(**c))
+        into = ((200, 340, 5), (300, 340, 5))
+        # no print, a paused print, NPZ_PREP: the zone does not count
+        self.assertIsNone(chk(*into))
+        self.assertIsNone(chk(*into, print_active=True))
+        # the backoff after homing X while Y is unknown, also in a print
+        back = ((350, 0, 2), (340, 0, 2))
+        self.assertIsNone(chk(*back, known=(True, False, False)))
+        self.assertIsNone(chk(*back, known=(True, False, True),
+                              printing=True))
+        # a running print: closed, but a move that starts inside may leave
+        with self.assertRaises(npz.ZoneViolation) as cm:
+            chk(*into, printing=True)
+        self.assertIn("enters park zone 'bay'", str(cm.exception))
+        v = chk((300, 340, 5), (200, 300, 5), printing=True)
+        self.assertEqual(v.notes, ['bay: leaving park zone'])
+        v = chk(*into, printing=True, open_zones=['bay'])
+        self.assertEqual(v.notes, ['bay: inside open zone'])
+        self.assertRaises(ValueError, npz.Zone, 'bay', 'park', (240,) * 3,
+                          (INF,) * 3, lock_homing=True)
+
     def test_keepout_with_z(self):
         self.refused((250, 10, 2), (290, 10, 2), "keepout zone 'clip'")
         self.assertIsNone(self.check((250, 10, 5), (290, 10, 5)))
